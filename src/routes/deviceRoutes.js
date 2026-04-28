@@ -13,7 +13,10 @@ router.get('/:id',
   DeviceController.getDeviceById
 );
 
-router.get('/', DeviceController.getDeviceList);
+router.get('/', 
+  Validator.validateQueryParams,
+  DeviceController.getDeviceList
+);
 
 router.post('/', 
   Validator.validateDevice, 

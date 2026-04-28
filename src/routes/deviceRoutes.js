@@ -1,6 +1,7 @@
 const express = require('express');
 const DeviceController = require('../controllers/deviceController');
 const Validator = require('../middlewares/validator');
+const { IdempotentMiddleware } = require('../middlewares/idempotent');
 
 const router = express.Router();
 
@@ -13,10 +14,14 @@ router.get('/:id',
   DeviceController.getDeviceById
 );
 
-router.get('/', DeviceController.getDeviceList);
+router.get('/', 
+  Validator.validateQueryParams,
+  DeviceController.getDeviceList
+);
 
 router.post('/', 
   Validator.validateDevice, 
+  IdempotentMiddleware.idempotentCheck,
   DeviceController.createDevice
 );
 

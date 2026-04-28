@@ -1,7 +1,8 @@
 const Device = require('../models/Device');
 const Logger = require('../utils/logger');
 const OperationLog = require('../utils/operationLog');
-const { OPERATION_TYPE } = require('../constants');
+const { deviceCache } = require('../utils/cache');
+const { OPERATION_TYPE, BUSINESS_ERROR_CODES } = require('../constants');
 
 class DeviceService {
   static async createDevice(deviceData) {
@@ -20,6 +21,8 @@ class DeviceService {
       
       const device = await Device.create(deviceData);
       
+      deviceCache.invalidateAll();
+      
       OperationLog.logCreate('device', { 
         id: device.id,
         deviceName: device.deviceName,
@@ -37,7 +40,8 @@ class DeviceService {
       return {
         success: false,
         message: '设备入库失败',
-        error: error.message
+        error: error.message,
+        businessCode: error.businessCode || BUSINESS_ERROR_CODES.SYSTEM_ERROR
       };
     }
   }
@@ -50,6 +54,17 @@ class DeviceService {
     };
     
     try {
+      const cached = deviceCache.getDeviceById(id);
+      if (cached) {
+        Logger.debug('缓存命中', { type: 'device_detail', id });
+        return {
+          success: true,
+          data: cached,
+          message: '查询成功',
+          fromCache: true
+        };
+      }
+      
       OperationLog.logRead('device', { id });
       
       const device = await Device.findById(id);
@@ -59,9 +74,12 @@ class DeviceService {
         return {
           success: false,
           message: '设备不存在',
-          code: 404
+          code: 404,
+          businessCode: BUSINESS_ERROR_CODES.DEVICE_NOT_FOUND
         };
       }
+      
+      deviceCache.setDeviceById(id, device);
       
       OperationLog.logRead('device', { 
         id, 
@@ -93,10 +111,29 @@ class DeviceService {
     };
     
     try {
+      const cached = deviceCache.getDeviceList(filters);
+      if (cached) {
+        Logger.debug('缓存命中', { type: 'device_list', filters });
+        return {
+          success: true,
+          data: cached,
+          message: '查询成功',
+          fromCache: true
+        };
+      }
+      
       OperationLog.logQuery('device_list', { filters });
       
       const devices = await Device.findAll(filters);
       const total = await Device.count(filters);
+      
+      const result = {
+        list: devices,
+        total,
+        filters
+      };
+      
+      deviceCache.setDeviceList(filters, result);
       
       OperationLog.logQuery('device_list', { 
         count: devices.length,
@@ -107,11 +144,7 @@ class DeviceService {
       
       return {
         success: true,
-        data: {
-          list: devices,
-          total,
-          filters
-        },
+        data: result,
         message: '查询成功'
       };
     } catch (error) {
@@ -186,7 +219,8 @@ class DeviceService {
         return {
           success: false,
           message: '设备不存在',
-          code: 404
+          code: 404,
+          businessCode: BUSINESS_ERROR_CODES.DEVICE_NOT_FOUND
         };
       }
       
@@ -196,6 +230,8 @@ class DeviceService {
       };
       
       const updatedDevice = await Device.update(id, updateData);
+      
+      deviceCache.invalidateDevice(id);
       
       OperationLog.logUpdate('device', { 
         id,
@@ -241,13 +277,16 @@ class DeviceService {
         return {
           success: false,
           message: '设备不存在',
-          code: 404
+          code: 404,
+          businessCode: BUSINESS_ERROR_CODES.DEVICE_NOT_FOUND
         };
       }
       
       const deleted = await Device.delete(id);
       
       if (deleted) {
+        deviceCache.invalidateDevice(id);
+        
         OperationLog.logDelete('device', { 
           id,
           deviceName: existingDevice.deviceName,
@@ -285,6 +324,17 @@ class DeviceService {
     };
     
     try {
+      const cached = deviceCache.getStatistics();
+      if (cached) {
+        Logger.debug('缓存命中', { type: 'statistics' });
+        return {
+          success: true,
+          data: cached,
+          message: '查询成功',
+          fromCache: true
+        };
+      }
+      
       OperationLog.logQuery('device_statistics', {});
       
       const total = await Device.count();
@@ -292,6 +342,18 @@ class DeviceService {
       const idle = await Device.count({ status: 'idle' });
       const maintenance = await Device.count({ status: 'maintenance' });
       const scrapped = await Device.count({ status: 'scrapped' });
+      
+      const result = {
+        total,
+        status: {
+          active,
+          idle,
+          maintenance,
+          scrapped
+        }
+      };
+      
+      deviceCache.setStatistics(result);
       
       OperationLog.logQuery('device_statistics', { 
         total,
@@ -304,15 +366,7 @@ class DeviceService {
       
       return {
         success: true,
-        data: {
-          total,
-          status: {
-            active,
-            idle,
-            maintenance,
-            scrapped
-          }
-        },
+        data: result,
         message: '查询成功'
       };
     } catch (error) {
